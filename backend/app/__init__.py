@@ -1,0 +1,1 @@
+"""Smiley backend package."""

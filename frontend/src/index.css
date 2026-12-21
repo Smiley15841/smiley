@@ -1,0 +1,22 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    color: #141514;
+    background-color: #f7f6f2;
+  }
+
+  h1,
+  h2,
+  .font-editorial {
+    font-family: "Newsreader", Georgia, serif;
+    letter-spacing: -0.015em;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
