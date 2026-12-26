@@ -13,6 +13,7 @@ from app.api.routes.drive_tutor import router as drive_tutor_router
 from app.api.routes.expanded_integrations import router as expanded_integrations_router
 from app.api.routes.health import router as health_router
 from app.api.routes.integrations import router as integrations_router
+from app.api.routes.operator import router as operator_router
 from app.api.routes.projects import router as projects_router
 from app.api.routes.schedule import router as schedule_router
 from app.api.routes.tasks import router as tasks_router
@@ -50,6 +51,7 @@ def create_app() -> FastAPI:
     app.include_router(expanded_integrations_router)
     app.include_router(analytics_router)
     app.include_router(drive_tutor_router)
+    app.include_router(operator_router)
     return app
 
 

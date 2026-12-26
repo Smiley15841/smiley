@@ -43,10 +43,16 @@ class TutorTeachRequest(BaseModel):
     advance_topic: bool = False
 
 
+class IndexDriveFolderRequest(BaseModel):
+    integration_id: str | None = None
+    folder_id: str
+
+
 @router.get("/drive/files")
 async def browse_drive_files(
     integration_id: str | None = Query(default=None),
     q: str | None = Query(default=None),
+    folder_id: str | None = Query(default=None),
     current_user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
 ) -> list[dict[str, Any]]:
@@ -54,11 +60,63 @@ async def browse_drive_files(
         token = await get_valid_google_access_token(
             current_user.supabase, settings, integration_id=integration_id
         )
-        return await list_drive_files(token, query=q)
+        return await list_drive_files(token, query=q, folder_id=folder_id)
     except GoogleAuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except GoogleAPIError as exc:
         raise HTTPException(status_code=502, detail=f"Google Drive API error: {exc}") from exc
+
+
+@router.post("/drive/index-folder")
+async def index_drive_folder(
+    body: IndexDriveFolderRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    try:
+        token = await get_valid_google_access_token(
+            current_user.supabase, settings, integration_id=body.integration_id
+        )
+        files = await list_drive_files(token, folder_id=body.folder_id, page_size=50)
+    except GoogleAuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except GoogleAPIError as exc:
+        raise HTTPException(status_code=502, detail=f"Google Drive API error: {exc}") from exc
+
+    indexed: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+
+    for f in files:
+        if f.get("mimeType") == "application/vnd.google-apps.folder":
+            continue
+        fid = str(f["id"])
+        seen_ids.add(fid)
+        try:
+            res = await index_drive_file(
+                IndexDriveFileRequest(
+                    integration_id=body.integration_id,
+                    external_file_id=fid,
+                    name=str(f.get("name") or fid),
+                    mime_type=str(f.get("mimeType") or "application/octet-stream"),
+                    web_view_link=f.get("webViewLink"),
+                    modified_time=f.get("modifiedTime"),
+                ),
+                current_user=current_user,
+                settings=settings,
+            )
+            indexed.append({"file_id": fid, "name": f.get("name"), **res})
+        except Exception as exc:
+            errors.append({"file_id": fid, "name": str(f.get("name") or fid), "error": str(exc)})
+
+    return {
+        "folder_id": body.folder_id,
+        "total_files": len(seen_ids),
+        "indexed_count": len(indexed),
+        "error_count": len(errors),
+        "results": indexed,
+        "errors": errors,
+    }
 
 
 @router.post("/drive/index")

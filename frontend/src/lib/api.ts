@@ -739,3 +739,93 @@ export const fetchWhatsAppStatusApi = () =>
   apiFetch<{ configured: boolean; phone_number_id_set: boolean; message: string }>(
     "/api/v1/integrations/whatsapp/status"
   );
+
+// --- Smiley 2.0 Operator & Hybrid Execution API ---
+
+export interface ApiOperatorStep {
+  id: string;
+  task_id: string;
+  step_index: number;
+  title: string;
+  environment: "cloud" | "local";
+  tool_name: string;
+  policy_category: "READ" | "PREPARE" | "EXECUTE";
+  approval_scope: "none" | "task" | "individual";
+  status: string;
+  error_message: string | null;
+  verified: boolean;
+}
+
+export interface ApiOperatorTask {
+  id: string;
+  instruction: string;
+  objective: string;
+  status: string;
+  execution_mode: "visible" | "background";
+  final_report: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+  steps?: ApiOperatorStep[];
+}
+
+export const fetchOperatorTasksApi = () =>
+  apiFetch<ApiOperatorTask[]>("/api/v1/operator/tasks");
+
+export const fetchOperatorTaskDetailApi = (taskId: string) =>
+  apiFetch<ApiOperatorTask>(`/api/v1/operator/tasks/${taskId}`);
+
+export const createOperatorTaskApi = (body: {
+  instruction: string;
+  execution_mode: "visible" | "background";
+  idempotency_key?: string;
+}) =>
+  apiFetch<ApiOperatorTask>("/api/v1/operator/tasks", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+
+export const approveOperatorPlanApi = (taskId: string) =>
+  apiFetch<ApiOperatorTask>(`/api/v1/operator/tasks/${taskId}/approve-plan`, {
+    method: "POST",
+  });
+
+export const pauseOperatorTaskApi = (taskId: string) =>
+  apiFetch<ApiOperatorTask>(`/api/v1/operator/tasks/${taskId}/pause`, {
+    method: "POST",
+  });
+
+export const resumeOperatorTaskApi = (taskId: string) =>
+  apiFetch<ApiOperatorTask>(`/api/v1/operator/tasks/${taskId}/resume`, {
+    method: "POST",
+  });
+
+export const cancelOperatorTaskApi = (taskId: string) =>
+  apiFetch<ApiOperatorTask>(`/api/v1/operator/tasks/${taskId}/cancel`, {
+    method: "POST",
+  });
+
+export const updateDesktopModeApi = (body: {
+  agent_id: string;
+  execution_mode: "visible" | "background";
+  paused: boolean;
+}) =>
+  apiFetch<{ agent_id: string; execution_mode: string; paused: boolean }>(
+    "/api/v1/desktop/mode",
+    { method: "POST", body: JSON.stringify(body) }
+  );
+
+export const indexDriveFolderApi = (body: {
+  integration_id?: string | null;
+  folder_id: string;
+}) =>
+  apiFetch<{
+    folder_id: string;
+    total_files: number;
+    indexed_count: number;
+    error_count: number;
+    errors: Array<{ file_id: string; name: string; error: string }>;
+  }>("/api/v1/drive/index-folder", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });

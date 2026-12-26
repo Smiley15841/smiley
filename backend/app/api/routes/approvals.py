@@ -191,6 +191,19 @@ async def execute_approved_action(
             detail=f"Cannot execute approval with status '{row.get('status')}'. Must be 'approved'.",
         )
 
+    if row.get("expires_at"):
+        try:
+            exp_dt = datetime.fromisoformat(str(row["expires_at"]).replace("Z", "+00:00"))
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) > exp_dt:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Approval has expired and must be re-authorized.",
+                )
+        except ValueError:
+            pass
+
     payload = row.get("payload") or {}
     expected_hash = row.get("payload_hash")
     if expected_hash and _hash_payload(payload) != expected_hash:
@@ -319,6 +332,33 @@ async def execute_approved_action(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Failed to create Google Drive document.",
             ) from exc
+    elif action_type == "desktop_action":
+        agents = (
+            current_user.supabase.table("desktop_agents")
+            .select("id")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if not agents:
+            raise HTTPException(status_code=400, detail="No paired Windows Desktop Agent found.")
+        tool_name = str(payload.get("tool_name") or "").replace("desktop:", "")
+        cmd_args = payload.get("arguments") or {}
+        if isinstance(cmd_args.get("arguments"), dict):
+            cmd_args = cmd_args["arguments"]
+        current_user.supabase.table("desktop_commands").insert(
+            {
+                "user_id": current_user.id,
+                "agent_id": agents[0]["id"],
+                "task_id": row.get("task_id"),
+                "step_id": row.get("step_id"),
+                "tool_name": tool_name,
+                "arguments": cmd_args,
+                "status": "pending",
+            }
+        ).execute()
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -341,4 +381,16 @@ async def execute_approved_action(
         action="approval.executed",
         details={"action_type": updated.action_type, "to_email": payload.get("to_email")},
     )
+    if row.get("step_id") and row.get("task_id"):
+        from app.ai.orchestrator import advance_operator_task
+
+        step_state = "waiting_local" if action_type == "desktop_action" else "completed"
+        current_user.supabase.table("operator_steps").update(
+            {"status": step_state, "verified": step_state == "completed", "completed_at": executed_at if step_state == "completed" else None}
+        ).eq("id", row["step_id"]).execute()
+        await advance_operator_task(
+            supabase=current_user.supabase,
+            user_id=current_user.id,
+            task_id=row["task_id"],
+        )
     return updated

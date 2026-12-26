@@ -17,12 +17,22 @@ ALLOWED_DESKTOP_TOOLS = {
     "close_tab",
     "switch_tab",
     "list_tabs",
+    "read_page",
+    "fill_form",
     "open_app",
     "close_app",
     "switch_window",
     "minimize_window",
     "maximize_window",
     "open_folder",
+    "open_vscode_project",
+    "search_files",
+    "read_file",
+    "write_file",
+    "organize_files",
+    "delete_file",
+    "run_dev_command",
+    "input_action",
     "capture_screen",
 }
 
@@ -260,13 +270,44 @@ def cancel_all_desktop_commands(
     return {"cancelled_count": cancelled}
 
 
+class DesktopModeRequest(BaseModel):
+    agent_id: str
+    execution_mode: Literal["visible", "background"] = "visible"
+    paused: bool = False
+
+
+@router.post("/mode")
+def update_desktop_mode(
+    body: DesktopModeRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    res = (
+        current_user.supabase.table("desktop_agents")
+        .update({"execution_mode": body.execution_mode, "paused": body.paused})
+        .eq("id", body.agent_id)
+        .execute()
+    )
+    rows = res.data or []
+    if not rows:
+        raise HTTPException(status_code=404, detail="Desktop agent not found.")
+    record_activity(
+        current_user.supabase,
+        user_id=current_user.id,
+        entity_type="desktop_agent",
+        entity_id=body.agent_id,
+        action="desktop.mode_updated",
+        details={"execution_mode": body.execution_mode, "paused": body.paused},
+    )
+    return {"agent_id": body.agent_id, "execution_mode": body.execution_mode, "paused": body.paused}
+
+
 @router.post("/agent/heartbeat", response_model=list[DesktopCommandOut])
 def agent_heartbeat_and_poll(
     body: AgentHeartbeatRequest,
     x_agent_token: str | None = Header(default=None),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> list[DesktopCommandOut]:
-    _verify_agent(current_user, body.agent_id, x_agent_token)
+    agent = _verify_agent(current_user, body.agent_id, x_agent_token)
     current_user.supabase.table("desktop_agents").update(
         {
             "status": body.status,
@@ -275,6 +316,9 @@ def agent_heartbeat_and_poll(
             "last_seen_at": datetime.now(timezone.utc).isoformat(),
         }
     ).eq("id", body.agent_id).execute()
+
+    if agent.get("paused"):
+        return []
 
     pending = (
         current_user.supabase.table("desktop_commands")
@@ -291,7 +335,7 @@ def agent_heartbeat_and_poll(
 
 
 @router.post("/agent/commands/{command_id}/result", response_model=DesktopCommandOut)
-def report_command_result(
+async def report_command_result(
     command_id: str,
     body: CommandResultRequest,
     x_agent_id: str | None = Header(default=None),
@@ -320,4 +364,27 @@ def report_command_result(
     rows = res.data or []
     if not rows:
         raise HTTPException(status_code=404, detail="Command not found.")
-    return DesktopCommandOut(**rows[0])
+    cmd = rows[0]
+
+    # Hybrid Cloud+Local coordination: resume linked operator step/task
+    if cmd.get("step_id") and body.status in ("completed", "failed"):
+        current_user.supabase.table("operator_steps").update(
+            {
+                "status": body.status,
+                "result": body.result,
+                "error_message": body.error_message,
+                "verified": body.status == "completed",
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+            }
+        ).eq("id", cmd["step_id"]).execute()
+
+        if cmd.get("task_id"):
+            from app.ai.orchestrator import advance_operator_task
+
+            await advance_operator_task(
+                supabase=current_user.supabase,
+                user_id=current_user.id,
+                task_id=cmd["task_id"],
+            )
+
+    return DesktopCommandOut(**cmd)

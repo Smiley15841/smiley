@@ -386,6 +386,24 @@ async def _tool_propose_calendar_event(sb: Client, uid: str, args: dict[str, Any
     )
 
 
+async def _tool_recall_project_context(sb: Client, _uid: str, args: dict[str, Any]) -> ToolExecutionResult:
+    q = str(args.get("project_name") or args.get("query") or "").strip().lower()
+    projects = sb.table("projects").select("id,name,status,progress,next_action,blocker_reason").limit(20).execute().data or []
+    op_tasks = sb.table("operator_tasks").select("id,objective,status,final_report,error_message,updated_at").order("created_at", desc=True).limit(10).execute().data or []
+    memories = sb.table("ai_memories").select("category,content,updated_at").limit(15).execute().data or []
+    if q:
+        projects = [p for p in projects if q in str(p.get("name", "")).lower()]
+        op_tasks = [t for t in op_tasks if q in str(t.get("objective", "")).lower() or q in str(t.get("final_report", "")).lower()]
+        memories = [m for m in memories if q in str(m.get("content", "")).lower()]
+    return ToolExecutionResult(
+        "recall_project_context",
+        "READ",
+        True,
+        f"Retrieved {len(projects)} project(s), {len(op_tasks)} operator task(s), and {len(memories)} memory record(s).",
+        {"projects": projects, "operator_tasks": op_tasks, "memories": memories},
+    )
+
+
 async def _tool_search_drive_notes(sb: Client, _uid: str, args: dict[str, Any]) -> ToolExecutionResult:
     from app.ai.tutor import search_drive_chunks
 
@@ -603,8 +621,10 @@ def build_default_tool_registry() -> ToolRegistry:
                         "type": "string",
                         "enum": [
                             "open_url", "new_tab", "close_tab", "switch_tab", "list_tabs",
-                            "open_app", "close_app", "switch_window", "minimize_window",
-                            "maximize_window", "open_folder", "capture_screen",
+                            "read_page", "fill_form", "open_app", "close_app", "switch_window",
+                            "minimize_window", "maximize_window", "open_folder", "open_vscode_project",
+                            "search_files", "read_file", "write_file", "organize_files",
+                            "delete_file", "run_dev_command", "input_action", "capture_screen",
                         ],
                     },
                     "arguments": {
@@ -676,6 +696,18 @@ def build_default_tool_registry() -> ToolRegistry:
                 "required": ["query"],
             },
             handler=_tool_search_drive_notes,
+        )
+    )
+    reg.register(
+        RegisteredTool(
+            name="recall_project_context",
+            category="READ",
+            description="Retrieve past operator tasks, project progress, blockers, and decisions to continue work.",
+            parameters={
+                "type": "object",
+                "properties": {"project_name": {"type": "string"}},
+            },
+            handler=_tool_recall_project_context,
         )
     )
     return reg

@@ -1,9 +1,13 @@
 import { useRef, useState, type FormEvent } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
+  Eye,
+  EyeOff,
   Mic,
   MicOff,
+  Pause,
+  Play,
   Send,
   Square,
   Terminal,
@@ -13,7 +17,17 @@ import {
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { useVoiceAssistant } from "../../hooks/useVoiceAssistant";
-import { sendAssistantCommandApi, type ApiToolStep } from "../../lib/api";
+import {
+  approveOperatorPlanApi,
+  cancelOperatorTaskApi,
+  createOperatorTaskApi,
+  fetchOperatorTaskDetailApi,
+  fetchOperatorTasksApi,
+  pauseOperatorTaskApi,
+  resumeOperatorTaskApi,
+  sendAssistantCommandApi,
+  type ApiToolStep,
+} from "../../lib/api";
 
 interface ConversationTurn {
   id: string;
@@ -31,7 +45,30 @@ export function CommandCentre({ aiConfigured }: { aiConfigured: boolean }) {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [autoSpeak, setAutoSpeak] = useState(false);
+  const [executionMode, setExecutionMode] = useState<"visible" | "background">("visible");
+  const [operatorMode, setOperatorMode] = useState(true);
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  const tasksListQuery = useQuery({
+    queryKey: ["operator-tasks"],
+    queryFn: fetchOperatorTasksApi,
+    enabled: isLiveBackend,
+    retry: false,
+  });
+
+  const latestTaskId = activeTaskId ?? tasksListQuery.data?.[0]?.id ?? null;
+
+  const activeTaskQuery = useQuery({
+    queryKey: ["operator-task-detail", latestTaskId],
+    queryFn: () => fetchOperatorTaskDetailApi(latestTaskId!),
+    enabled: isLiveBackend && Boolean(latestTaskId),
+    refetchInterval: (q) => {
+      const st = q.state.data?.status;
+      return st === "EXECUTING" || st === "WAITING_FOR_LOCAL_AGENT" ? 3000 : false;
+    },
+    retry: false,
+  });
 
   const {
     sttSupported,
@@ -75,29 +112,52 @@ export function CommandCentre({ aiConfigured }: { aiConfigured: boolean }) {
     abortRef.current = controller;
 
     try {
-      const res = await sendAssistantCommandApi(
-        { instruction, history: historyPayload },
-        controller.signal
-      );
-      const assistantTurn: ConversationTurn = {
-        id: `a-${Date.now()}`,
-        role: "assistant",
-        content: res.reply,
-        steps: res.steps,
-        approvalIds: res.approval_ids,
-      };
-      setTurns((prev) => [...prev, assistantTurn]);
-      if (autoSpeak) {
-        speak(res.reply);
+      if (operatorMode) {
+        const opTask = await createOperatorTaskApi({
+          instruction,
+          execution_mode: executionMode,
+          idempotency_key: `cmd-${Date.now()}`,
+        });
+        setActiveTaskId(opTask.id);
+        const summary =
+          opTask.final_report ||
+          `Task ${opTask.status}: ${opTask.objective} (${opTask.steps?.length ?? 0} step(s))`;
+        setTurns((prev) => [
+          ...prev,
+          { id: `a-${Date.now()}`, role: "assistant", content: summary },
+        ]);
+        if (autoSpeak) speak(summary);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["operator-tasks"] }),
+          queryClient.invalidateQueries({ queryKey: ["operator-task-detail", opTask.id] }),
+          queryClient.invalidateQueries({ queryKey: ["approvals"] }),
+          queryClient.invalidateQueries({ queryKey: ["activity"] }),
+        ]);
+      } else {
+        const res = await sendAssistantCommandApi(
+          { instruction, history: historyPayload },
+          controller.signal
+        );
+        const assistantTurn: ConversationTurn = {
+          id: `a-${Date.now()}`,
+          role: "assistant",
+          content: res.reply,
+          steps: res.steps,
+          approvalIds: res.approval_ids,
+        };
+        setTurns((prev) => [...prev, assistantTurn]);
+        if (autoSpeak) {
+          speak(res.reply);
+        }
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["projects"] }),
+          queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+          queryClient.invalidateQueries({ queryKey: ["approvals"] }),
+          queryClient.invalidateQueries({ queryKey: ["activity"] }),
+          queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+          queryClient.invalidateQueries({ queryKey: ["ai-usage"] }),
+        ]);
       }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["projects"] }),
-        queryClient.invalidateQueries({ queryKey: ["tasks"] }),
-        queryClient.invalidateQueries({ queryKey: ["approvals"] }),
-        queryClient.invalidateQueries({ queryKey: ["activity"] }),
-        queryClient.invalidateQueries({ queryKey: ["notifications"] }),
-        queryClient.invalidateQueries({ queryKey: ["ai-usage"] }),
-      ]);
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
         setError(err instanceof Error ? err.message : "Command failed.");
@@ -119,7 +179,29 @@ export function CommandCentre({ aiConfigured }: { aiConfigured: boolean }) {
           <span>Command Centre (Text &amp; Voice)</span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOperatorMode((v) => !v)}
+            className={[
+              "rounded border px-2 py-1 text-[11px] font-medium transition-colors",
+              operatorMode
+                ? "border-forest/30 bg-forest-tint text-forest"
+                : "border-rule bg-paper text-graphite",
+            ].join(" ")}
+            title="Switch between persistent Operator Task planning and quick chat"
+          >
+            {operatorMode ? "Operator Plan Mode" : "Quick Command Mode"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setExecutionMode((m) => (m === "visible" ? "background" : "visible"))}
+            className="inline-flex items-center gap-1 rounded border border-rule bg-paper px-2 py-1 text-[11px] font-medium text-graphite hover:text-ink"
+            title="Default Visible mode lets you watch Windows/browser actions; Background mode runs headless where supported"
+          >
+            {executionMode === "visible" ? <Eye className="h-3 w-3 text-forest" /> : <EyeOff className="h-3 w-3" />}
+            <span>{executionMode === "visible" ? "Visible" : "Background"}</span>
+          </button>
           {ttsSupported ? (
             <button
               type="button"
@@ -150,6 +232,85 @@ export function CommandCentre({ aiConfigured }: { aiConfigured: boolean }) {
           ) : null}
         </div>
       </div>
+
+      {activeTaskQuery.data ? (
+        <div className="rounded-md border border-rule bg-paper p-3.5 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-forest">
+                {activeTaskQuery.data.status} · {activeTaskQuery.data.execution_mode}
+              </span>
+              <p className="font-medium text-ink">{activeTaskQuery.data.objective}</p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {activeTaskQuery.data.status === "AWAITING_TASK_APPROVAL" ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void approveOperatorPlanApi(activeTaskQuery.data.id).then(() =>
+                      queryClient.invalidateQueries({ queryKey: ["operator-task-detail", activeTaskQuery.data.id] })
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded bg-forest px-2.5 py-1 text-[11px] font-medium text-white"
+                >
+                  <Check className="h-3 w-3" /> Approve Plan
+                </button>
+              ) : null}
+              {activeTaskQuery.data.status === "PAUSED" ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void resumeOperatorTaskApi(activeTaskQuery.data.id).then(() =>
+                      queryClient.invalidateQueries({ queryKey: ["operator-task-detail", activeTaskQuery.data.id] })
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded bg-forest px-2.5 py-1 text-[11px] font-medium text-white"
+                >
+                  <Play className="h-3 w-3" /> Resume
+                </button>
+              ) : activeTaskQuery.data.status === "EXECUTING" || activeTaskQuery.data.status === "WAITING_FOR_LOCAL_AGENT" ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void pauseOperatorTaskApi(activeTaskQuery.data.id).then(() =>
+                      queryClient.invalidateQueries({ queryKey: ["operator-task-detail", activeTaskQuery.data.id] })
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded border border-rule bg-surface px-2 py-1 text-[11px] text-graphite"
+                >
+                  <Pause className="h-3 w-3" /> Pause
+                </button>
+              ) : null}
+              {activeTaskQuery.data.status !== "COMPLETED" && activeTaskQuery.data.status !== "CANCELLED" ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void cancelOperatorTaskApi(activeTaskQuery.data.id).then(() =>
+                      queryClient.invalidateQueries({ queryKey: ["operator-task-detail", activeTaskQuery.data.id] })
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded border border-crimson/30 bg-crimson-tint px-2 py-1 text-[11px] text-crimson"
+                >
+                  <Square className="h-3 w-3" /> Cancel
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {activeTaskQuery.data.steps && activeTaskQuery.data.steps.length > 0 ? (
+            <div className="space-y-1 border-t border-rule pt-2">
+              {activeTaskQuery.data.steps.map((st) => (
+                <div key={st.id} className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-ink">
+                    <span className="font-mono text-ash mr-1.5">[{st.environment}]</span>
+                    {st.title}
+                  </span>
+                  <span className="font-mono text-[10.5px] text-graphite">{st.status}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {turns.length > 0 ? (
         <div className="space-y-3 max-h-80 overflow-y-auto pr-1">

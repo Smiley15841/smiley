@@ -1,0 +1,544 @@
+From 05bab7370a39b1eb5ecb11bf102ef928e502eb44 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 13:08:51 +0300
+Subject: [PATCH] fix: accurate backend connection status, cold-start retry and
+ recovery, CORS trailing slash
+
+---
+ backend/app/core/config.py                |  3 +-
+ backend/tests/test_cors.py                |  6 +++
+ frontend/src/context/WorkspaceContext.tsx | 47 ++++++++++++++++++++---
+ frontend/src/lib/api.ts                   | 45 +++++++++++++++++++---
+ frontend/src/lib/backendStatus.ts         | 26 +++++++++++++
+ frontend/src/pages/ActivityPage.tsx       |  4 +-
+ frontend/src/pages/ApprovalsPage.tsx      |  4 +-
+ frontend/src/pages/CommunicationsPage.tsx |  4 +-
+ frontend/src/pages/OverviewPage.tsx       |  8 ++--
+ frontend/src/pages/ProjectsPage.tsx       |  6 +--
+ frontend/src/pages/SchedulePage.tsx       |  4 +-
+ frontend/src/pages/SettingsPage.tsx       | 16 ++------
+ frontend/src/pages/TasksPage.tsx          |  6 +--
+ frontend/src/pages/TutorPage.tsx          |  4 +-
+ 14 files changed, 138 insertions(+), 45 deletions(-)
+ create mode 100644 backend/tests/test_cors.py
+ create mode 100644 frontend/src/lib/backendStatus.ts
+
+diff --git a/backend/app/core/config.py b/backend/app/core/config.py
+index 253aa92..65201fb 100644
+--- a/backend/app/core/config.py
++++ b/backend/app/core/config.py
+@@ -38,7 +38,8 @@ class Settings(BaseSettings):
+ 
+     @property
+     def cors_origin_list(self) -> list[str]:
+-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
++        # Browsers send Origin without a trailing slash, so "https://x.app/" would never match.
++        return [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip().rstrip("/")]
+ 
+ 
+ @lru_cache
+diff --git a/backend/tests/test_cors.py b/backend/tests/test_cors.py
+new file mode 100644
+index 0000000..3469005
+--- /dev/null
++++ b/backend/tests/test_cors.py
+@@ -0,0 +1,6 @@
++from app.core.config import Settings
++
++
++def test_cors_origins_ignore_trailing_slash_and_blanks():
++    settings = Settings(cors_origins="https://smiley-phi.vercel.app/, http://localhost:5173,,")
++    assert settings.cors_origin_list == ["https://smiley-phi.vercel.app", "http://localhost:5173"]
+diff --git a/frontend/src/context/WorkspaceContext.tsx b/frontend/src/context/WorkspaceContext.tsx
+index b881438..8ae2d0f 100644
+--- a/frontend/src/context/WorkspaceContext.tsx
++++ b/frontend/src/context/WorkspaceContext.tsx
+@@ -1,4 +1,4 @@
+-import { createContext, useContext, type ReactNode } from "react";
++import { createContext, useContext, useEffect, type ReactNode } from "react";
+ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+ import { useAuth } from "./AuthContext";
+ import {
+@@ -11,6 +11,9 @@ import {
+   fetchApprovals,
+   fetchProjects,
+   fetchTasks,
++  ApiError,
++  isTransientError,
++  retryTransient,
+   updateProjectApi,
+   updateTaskApi,
+   type ApiActivityLog,
+@@ -18,6 +21,7 @@ import {
+   type ApiProject,
+   type ApiTask,
+ } from "../lib/api";
++import { useBackendHealth } from "../lib/backendStatus";
+ import type {
+   ActivityEntry,
+   ApprovalItem,
+@@ -38,6 +42,8 @@ interface WorkspaceContextValue {
+   activities: ActivityEntry[];
+   pendingApprovalsCount: number;
+   isLiveBackend: boolean;
++  /** Why live data is not showing, e.g. "Backend offline" or "Sign-in rejected". */
++  connectionLabel: string;
+   isLoading: boolean;
+   toggleTaskDone: (taskId: string) => Promise<void>;
+   addTask: (input: {
+@@ -76,6 +82,13 @@ interface WorkspaceContextValue {
+   ) => Promise<void>;
+ }
+ 
++// Retry cold starts, and keep polling a query that is still failing for a transient reason.
++const recovery = {
++  retry: retryTransient,
++  refetchInterval: (q: { state: { status: string; error: unknown } }) =>
++    q.state.status === "error" && isTransientError(q.state.error) ? 15_000 : (false as const),
++};
++
+ function mapProject(p: ApiProject): ProjectItem {
+   return {
+     id: p.id,
+@@ -168,28 +181,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
+     queryKey: ["projects"],
+     queryFn: fetchProjects,
+     enabled,
+-    retry: false,
++    ...recovery,
+   });
+ 
+   const tasksQuery = useQuery({
+     queryKey: ["tasks"],
+     queryFn: fetchTasks,
+     enabled,
+-    retry: false,
++    ...recovery,
+   });
+ 
+   const approvalsQuery = useQuery({
+     queryKey: ["approvals"],
+     queryFn: fetchApprovals,
+     enabled,
+-    retry: false,
++    ...recovery,
+   });
+ 
+   const activityQuery = useQuery({
+     queryKey: ["activity"],
+     queryFn: () => fetchActivityLogs(50),
+     enabled,
+-    retry: false,
++    ...recovery,
+   });
+ 
+   const isLiveBackend =
+@@ -199,6 +212,27 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
+     enabled &&
+     (projectsQuery.isLoading || tasksQuery.isLoading || approvalsQuery.isLoading);
+ 
++  const { state: connection } = useBackendHealth();
++
++  // When the API comes back, reload whatever failed while it was away.
++  useEffect(() => {
++    if (connection === "online") {
++      void queryClient.refetchQueries({ predicate: (q) => q.state.status === "error" });
++    }
++  }, [connection, queryClient]);
++
++  // A healthy /health with failing data is not "offline": say what actually failed.
++  const dataError = projectsQuery.error ?? tasksQuery.error ?? approvalsQuery.error;
++  let connectionLabel = "Connecting";
++  if (connection === "offline") connectionLabel = "Backend offline";
++  else if (connection === "reconnecting") connectionLabel = "Reconnecting";
++  else if (connection === "online" && dataError instanceof ApiError) {
++    connectionLabel =
++      dataError.status === 401 || dataError.status === 403
++        ? "Sign-in rejected by API"
++        : `API error ${dataError.status}`;
++  } else if (connection === "online" && dataError) connectionLabel = "Data request failed";
++
+   const projects: ProjectItem[] = isLiveBackend ? projectsQuery.data.map(mapProject) : [];
+   const projectMap = new Map(projects.map((p) => [p.id, p.name]));
+ 
+@@ -276,7 +310,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
+ 
+   const ensureLive = () => {
+     if (!isLiveBackend) {
+-      throw new Error("Backend is offline. Start FastAPI on port 8000 to save changes.");
++      throw new Error(`Cannot save changes: ${connectionLabel}.`);
+     }
+   };
+ 
+@@ -360,6 +394,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
+           ? approvals.filter((a) => a.status === "pending").length
+           : 0,
+         isLiveBackend,
++        connectionLabel,
+         isLoading,
+         toggleTaskDone,
+         addTask,
+diff --git a/frontend/src/lib/api.ts b/frontend/src/lib/api.ts
+index 96d52e8..1fa3b25 100644
+--- a/frontend/src/lib/api.ts
++++ b/frontend/src/lib/api.ts
+@@ -1,6 +1,26 @@
+ import { supabase } from "./supabase";
+ 
+-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) || "http://localhost:8000";
++const configuredUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, "");
++// localhost is only a fallback for `npm run dev`; a production build must be configured.
++const API_BASE_URL = configuredUrl || (import.meta.env.DEV ? "http://localhost:8000" : "");
++
++const GET_TIMEOUT_MS = 90_000; // Render free tier can take about a minute to wake
++
++export class ApiError extends Error {
++  constructor(message: string, readonly status: number) {
++    super(message);
++    this.name = "ApiError";
++  }
++}
++
++/** True for failures worth retrying: network/CORS errors, timeouts, gateway errors. */
++export function isTransientError(error: unknown): boolean {
++  if (error instanceof ApiError) return [502, 503, 504].includes(error.status);
++  return error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError");
++}
++
++export const retryTransient = (failureCount: number, error: unknown) =>
++  failureCount < 4 && isTransientError(error);
+ 
+ export interface AIStatusResponse {
+   provider: string;
+@@ -257,14 +277,27 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T>
+     headers.set("Authorization", `Bearer ${token}`);
+   }
+ 
+-  const response = await fetch(`${API_BASE_URL}${path}`, {
+-    ...init,
+-    headers,
+-  });
++  if (!API_BASE_URL) {
++    throw new Error("VITE_API_BASE_URL was not set when this site was built.");
++  }
++
++  const url = `${API_BASE_URL}${path}`;
++  const isGet = !init?.method || init.method === "GET";
++  // Only reads get a default timeout; AI and sync POSTs may legitimately run long.
++  const signal = init?.signal ?? (isGet ? AbortSignal.timeout(GET_TIMEOUT_MS) : undefined);
++
++  let response: Response;
++  try {
++    response = await fetch(url, { ...init, headers, signal });
++  } catch (error) {
++    if (import.meta.env.DEV) console.warn(`[api] request failed: ${url}`, error);
++    throw error;
++  }
+ 
+   if (!response.ok) {
+     const text = await response.text();
+-    throw new Error(text || `API error ${response.status}`);
++    if (import.meta.env.DEV) console.warn(`[api] ${response.status} from ${url}`);
++    throw new ApiError(text || `API error ${response.status}`, response.status);
+   }
+ 
+   if (response.status === 204) {
+diff --git a/frontend/src/lib/backendStatus.ts b/frontend/src/lib/backendStatus.ts
+new file mode 100644
+index 0000000..d335b2b
+--- /dev/null
++++ b/frontend/src/lib/backendStatus.ts
+@@ -0,0 +1,26 @@
++import { useQuery } from "@tanstack/react-query";
++import { fetchBackendHealth, retryTransient } from "./api";
++
++export type ConnectionState = "connecting" | "online" | "offline" | "reconnecting";
++
++/** Single source of truth for whether the API is reachable (public /health check). */
++export function useBackendHealth() {
++  const query = useQuery({
++    queryKey: ["backend-health"],
++    queryFn: fetchBackendHealth,
++    retry: retryTransient,
++    retryDelay: (attempt) => Math.min(2000 * 2 ** attempt, 15_000),
++    // Poll faster while down so the app recovers without a page reload.
++    refetchInterval: (q) => (q.state.status === "error" ? 10_000 : 60_000),
++    refetchOnWindowFocus: "always",
++    refetchOnReconnect: "always",
++  });
++
++  const failedBefore = query.failureCount > 0 || query.errorUpdateCount > 0;
++  let state: ConnectionState;
++  if (query.isSuccess) state = "online";
++  else if (query.isFetching) state = failedBefore ? "reconnecting" : "connecting";
++  else state = "offline";
++
++  return { query, state };
++}
+diff --git a/frontend/src/pages/ActivityPage.tsx b/frontend/src/pages/ActivityPage.tsx
+index 6b0dbbf..a8331cc 100644
+--- a/frontend/src/pages/ActivityPage.tsx
++++ b/frontend/src/pages/ActivityPage.tsx
+@@ -14,7 +14,7 @@ import {
+ } from "../lib/api";
+ 
+ export function ActivityPage() {
+-  const { activities, isLiveBackend } = useWorkspace();
++  const { activities, isLiveBackend, connectionLabel } = useWorkspace();
+   const queryClient = useQueryClient();
+   const [remTitle, setRemTitle] = useState("");
+   const [remError, setRemError] = useState<string | null>(null);
+@@ -86,7 +86,7 @@ export function ActivityPage() {
+         subtitle="Notifications, overdue/follow-up scans, periodic reviews, and chronological audit trail."
+         actions={
+           <div className="flex items-center gap-2">
+-            <PreviewTag live={isLiveBackend} label="Backend offline" />
++            <PreviewTag live={isLiveBackend} label={connectionLabel} />
+             {isLiveBackend ? (
+               <button
+                 type="button"
+diff --git a/frontend/src/pages/ApprovalsPage.tsx b/frontend/src/pages/ApprovalsPage.tsx
+index af38ed9..b233d6e 100644
+--- a/frontend/src/pages/ApprovalsPage.tsx
++++ b/frontend/src/pages/ApprovalsPage.tsx
+@@ -7,7 +7,7 @@ import { useWorkspace } from "../context/WorkspaceContext";
+ import { editApprovalApi, executeApprovalApi } from "../lib/api";
+ 
+ export function ApprovalsPage() {
+-  const { approvals, decideApproval, isLiveBackend } = useWorkspace();
++  const { approvals, decideApproval, isLiveBackend, connectionLabel } = useWorkspace();
+   const queryClient = useQueryClient();
+   const [filter, setFilter] = useState<"pending" | "decided" | "all">("pending");
+   const [notes, setNotes] = useState<Record<string, string>>({});
+@@ -53,7 +53,7 @@ export function ApprovalsPage() {
+         meta="Autonomy Gate"
+         title="Approvals"
+         subtitle="Every external action requires your explicit, auditable permission for the exact payload."
+-        actions={<PreviewTag live={isLiveBackend} label="Preview data (Backend offline)" />}
++        actions={<PreviewTag live={isLiveBackend} label={`Preview data (${connectionLabel})`} />}
+       />
+ 
+       {execError ? (
+diff --git a/frontend/src/pages/CommunicationsPage.tsx b/frontend/src/pages/CommunicationsPage.tsx
+index 12f80f9..38021a3 100644
+--- a/frontend/src/pages/CommunicationsPage.tsx
++++ b/frontend/src/pages/CommunicationsPage.tsx
+@@ -23,7 +23,7 @@ import {
+ } from "../lib/api";
+ 
+ export function CommunicationsPage() {
+-  const { isLiveBackend } = useWorkspace();
++  const { isLiveBackend, connectionLabel } = useWorkspace();
+   const queryClient = useQueryClient();
+   const [box, setBox] = useState<"all" | "inbox" | "unread" | "important" | "sent">("inbox");
+   const [category, setCategory] = useState<"all" | "urgent" | "needs_reply" | "fyi">("all");
+@@ -116,7 +116,7 @@ export function CommunicationsPage() {
+           <div className="flex flex-wrap items-center gap-2">
+             <PreviewTag
+               live={connected}
+-              label={isLiveBackend ? "Google disconnected" : "Backend offline"}
++              label={isLiveBackend ? "Google disconnected" : connectionLabel}
+             />
+             {connected ? (
+               <>
+diff --git a/frontend/src/pages/OverviewPage.tsx b/frontend/src/pages/OverviewPage.tsx
+index 051c53f..abba018 100644
+--- a/frontend/src/pages/OverviewPage.tsx
++++ b/frontend/src/pages/OverviewPage.tsx
+@@ -163,7 +163,7 @@ export function OverviewPage() {
+     projects: liveProjects,
+     tasks: liveTasks,
+     approvals: liveApprovals,
+-    isLiveBackend,
++    isLiveBackend, connectionLabel,
+     isLoading,
+     toggleTaskDone,
+     decideApproval,
+@@ -267,7 +267,7 @@ export function OverviewPage() {
+           <div className="flex flex-wrap items-center gap-2">
+             <PreviewTag
+               live={isLiveBackend && !showDemo}
+-              label={showDemo ? "Demonstration mode" : "Backend offline"}
++              label={showDemo ? "Demonstration mode" : connectionLabel}
+             />
+             <button
+               type="button"
+@@ -717,7 +717,7 @@ export function OverviewPage() {
+                   Schedule &amp; Commitments
+                 </h2>
+               </div>
+-              <PreviewTag live={isLiveBackend && !showDemo} label={showDemo ? "Demo" : "Offline"} />
++              <PreviewTag live={isLiveBackend && !showDemo} label={showDemo ? "Demo" : connectionLabel} />
+             </div>
+ 
+             {schedule.length === 0 && commitments.length === 0 ? (
+@@ -780,7 +780,7 @@ export function OverviewPage() {
+                 <Mail className="h-4 w-4 text-forest" />
+                 <h2 className="font-editorial text-lg font-normal text-ink">Communications</h2>
+               </div>
+-              <PreviewTag live={isLiveBackend && !showDemo} label={showDemo ? "Demo" : "Offline"} />
++              <PreviewTag live={isLiveBackend && !showDemo} label={showDemo ? "Demo" : connectionLabel} />
+             </div>
+ 
+             {communications.length === 0 ? (
+diff --git a/frontend/src/pages/ProjectsPage.tsx b/frontend/src/pages/ProjectsPage.tsx
+index c5ace73..c620dc4 100644
+--- a/frontend/src/pages/ProjectsPage.tsx
++++ b/frontend/src/pages/ProjectsPage.tsx
+@@ -19,7 +19,7 @@ export function ProjectsPage() {
+     addProject,
+     updateProject,
+     deleteProject,
+-    isLiveBackend,
++    isLiveBackend, connectionLabel,
+     isLoading,
+   } = useWorkspace();
+   const [filter, setFilter] = useState<"all" | ProjectStatus>("all");
+@@ -158,7 +158,7 @@ export function ProjectsPage() {
+         subtitle="Track objectives, milestone progress, blockers, and the next practical action."
+         actions={
+           <div className="flex items-center gap-2">
+-            <PreviewTag live={isLiveBackend} label="Backend offline" />
++            <PreviewTag live={isLiveBackend} label={connectionLabel} />
+             <button
+               type="button"
+               onClick={() => setShowForm((v) => !v)}
+@@ -296,7 +296,7 @@ export function ProjectsPage() {
+         <div className="rounded-lg border border-rule bg-surface p-8 text-center text-sm text-graphite">
+           {isLiveBackend
+             ? "No projects match this filter."
+-            : "Backend is offline. Start FastAPI on port 8000 to view and manage your projects."}
++            : `Your projects are unavailable: ${connectionLabel}.`}
+         </div>
+       ) : (
+         <div className="divide-y divide-rule rounded-lg border border-rule bg-surface">
+diff --git a/frontend/src/pages/SchedulePage.tsx b/frontend/src/pages/SchedulePage.tsx
+index 1c93cec..0ff8206 100644
+--- a/frontend/src/pages/SchedulePage.tsx
++++ b/frontend/src/pages/SchedulePage.tsx
+@@ -24,7 +24,7 @@ import {
+ } from "../lib/api";
+ 
+ export function SchedulePage() {
+-  const { isLiveBackend } = useWorkspace();
++  const { isLiveBackend, connectionLabel } = useWorkspace();
+   const queryClient = useQueryClient();
+   const [comTitle, setComTitle] = useState("");
+   const [comDirection, setComDirection] = useState<"made_by_me" | "owed_to_me">("made_by_me");
+@@ -133,7 +133,7 @@ export function SchedulePage() {
+         subtitle="Google Calendar events, conflict detection, schedule optimisation, and commitments."
+         actions={
+           <div className="flex items-center gap-2">
+-            <PreviewTag live={connected} label={isLiveBackend ? "Google disconnected" : "Backend offline"} />
++            <PreviewTag live={connected} label={isLiveBackend ? "Google disconnected" : connectionLabel} />
+             {connected ? (
+               <button
+                 type="button"
+diff --git a/frontend/src/pages/SettingsPage.tsx b/frontend/src/pages/SettingsPage.tsx
+index 38e1357..ca1553b 100644
+--- a/frontend/src/pages/SettingsPage.tsx
++++ b/frontend/src/pages/SettingsPage.tsx
+@@ -12,7 +12,6 @@ import {
+   fetchAIStatus,
+   fetchAiMemories,
+   fetchAiUsage,
+-  fetchBackendHealth,
+   fetchDesktopStatusApi,
+   fetchGitHubRepoApi,
+   fetchGoogleAuthUrl,
+@@ -21,6 +20,7 @@ import {
+   pairDesktopAgentApi,
+   type ApiAiMemory,
+ } from "../lib/api";
++import { useBackendHealth } from "../lib/backendStatus";
+ 
+ export function SettingsPage() {
+   const queryClient = useQueryClient();
+@@ -28,11 +28,7 @@ export function SettingsPage() {
+   const [googleNotice, setGoogleNotice] = useState<string | null>(null);
+   const [googleError, setGoogleError] = useState<string | null>(null);
+ 
+-  const healthQuery = useQuery({
+-    queryKey: ["backend-health"],
+-    queryFn: fetchBackendHealth,
+-    retry: false,
+-  });
++  const { query: healthQuery, state: connection } = useBackendHealth();
+ 
+   const googleQuery = useQuery({
+     queryKey: ["google-status"],
+@@ -377,17 +373,13 @@ export function SettingsPage() {
+                     : "bg-stone text-graphite",
+               ].join(" ")}
+             >
+-              {healthQuery.isLoading
+-                ? "Checking..."
+-                : healthQuery.isSuccess
+-                  ? "Connected"
+-                  : "Offline"}
++              {{ online: "Connected", connecting: "Connecting", reconnecting: "Reconnecting", offline: "Offline" }[connection]}
+             </span>
+           </div>
+           <p className="mt-2 text-xs text-graphite">
+             {healthQuery.isSuccess
+               ? `Service: ${healthQuery.data.service} (${healthQuery.data.environment})`
+-              : "Start the FastAPI backend on port 8000 to verify live API connectivity."}
++              : "The API has not answered yet. A sleeping server can take about a minute to wake."}
+           </p>
+         </section>
+ 
+diff --git a/frontend/src/pages/TasksPage.tsx b/frontend/src/pages/TasksPage.tsx
+index 4a1c856..cc74c9a 100644
+--- a/frontend/src/pages/TasksPage.tsx
++++ b/frontend/src/pages/TasksPage.tsx
+@@ -15,7 +15,7 @@ const PRIORITY_STYLES: Record<TaskItem["priority"], string> = {
+ };
+ 
+ export function TasksPage() {
+-  const { tasks, projects, toggleTaskDone, addTask, deleteTask, isLiveBackend, isLoading } =
++  const { tasks, projects, toggleTaskDone, addTask, deleteTask, isLiveBackend, connectionLabel, isLoading } =
+     useWorkspace();
+   const [filter, setFilter] = useState<"open" | "overdue" | "done" | "all">("open");
+   const [query, setQuery] = useState("");
+@@ -165,7 +165,7 @@ export function TasksPage() {
+         subtitle="Prioritised action items, deadlines, and estimated vs. actual time."
+         actions={
+           <div className="flex items-center gap-2">
+-            <PreviewTag live={isLiveBackend} label="Backend offline" />
++            <PreviewTag live={isLiveBackend} label={connectionLabel} />
+             <button
+               type="button"
+               onClick={() => setShowForm((v) => !v)}
+@@ -414,7 +414,7 @@ export function TasksPage() {
+         <div className="rounded-lg border border-rule bg-surface p-8 text-center text-sm text-graphite">
+           {isLiveBackend
+             ? "No tasks match the current view."
+-            : "Backend is offline. Start FastAPI on port 8000 to view and manage your tasks."}
++            : `Your tasks are unavailable: ${connectionLabel}.`}
+         </div>
+       ) : (
+         <ul className="divide-y divide-rule rounded-lg border border-rule bg-surface">
+diff --git a/frontend/src/pages/TutorPage.tsx b/frontend/src/pages/TutorPage.tsx
+index 5e99e6c..ce75a86 100644
+--- a/frontend/src/pages/TutorPage.tsx
++++ b/frontend/src/pages/TutorPage.tsx
+@@ -17,7 +17,7 @@ import {
+ } from "../lib/api";
+ 
+ export function TutorPage() {
+-  const { isLiveBackend } = useWorkspace();
++  const { isLiveBackend, connectionLabel } = useWorkspace();
+   const queryClient = useQueryClient();
+   const [driveSearch, setDriveSearch] = useState("");
+   const [unitTitle, setUnitTitle] = useState("");
+@@ -115,7 +115,7 @@ export function TutorPage() {
+         meta="Google Drive & Learning"
+         title="Personal AI Tutor"
+         subtitle="Index Google Drive lecture notes, learn one topic at a time with citations, and take CAT quizzes."
+-        actions={<PreviewTag live={Boolean(driveAccount)} label={isLiveBackend ? "Drive not authorised" : "Backend offline"} />}
++        actions={<PreviewTag live={Boolean(driveAccount)} label={isLiveBackend ? "Drive not authorised" : connectionLabel} />}
+       />
+ 
+       {notice ? (
+-- 
+2.43.0

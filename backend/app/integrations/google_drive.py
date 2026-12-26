@@ -22,9 +22,13 @@ async def list_drive_files(
     access_token: str,
     *,
     query: str | None = None,
-    page_size: int = 25,
+    folder_id: str | None = None,
+    page_size: int = 40,
 ) -> list[dict[str, Any]]:
     q_parts = ["trashed = false"]
+    if folder_id and folder_id.strip():
+        safe_fid = folder_id.strip().replace("'", "\\'")
+        q_parts.append(f"'{safe_fid}' in parents")
     if query and query.strip():
         safe_q = query.strip().replace("'", "\\'")
         q_parts.append(f"name contains '{safe_q}'")
@@ -37,12 +41,44 @@ async def list_drive_files(
                 "q": " and ".join(q_parts),
                 "pageSize": page_size,
                 "fields": "files(id,name,mimeType,modifiedTime,webViewLink,parents)",
-                "orderBy": "modifiedTime desc",
+                "orderBy": "folder,modifiedTime desc",
             },
         )
         if resp.status_code >= 400:
             raise GoogleAPIError(resp.status_code, _extract_google_error(resp))
         return resp.json().get("files") or []
+
+
+def _extract_pdf_bytes(raw: bytes) -> str:
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(raw))
+    pages: list[str] = []
+    for idx, page in enumerate(reader.pages, start=1):
+        txt = (page.extract_text() or "").strip()
+        if txt:
+            pages.append(f"[Page {idx}]\n{txt}")
+    return "\n\n".join(pages).strip()
+
+
+def _extract_xlsx_bytes(raw: bytes) -> str:
+    from openpyxl import load_workbook
+
+    wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    sheets: list[str] = []
+    for name in wb.sheetnames:
+        ws = wb[name]
+        rows_out: list[str] = []
+        for r_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
+            vals = [str(v) if v is not None else "" for v in row]
+            if any(vals):
+                rows_out.append(f"Row {r_idx}: " + " | ".join(vals))
+            if r_idx >= 200:
+                break
+        if rows_out:
+            sheets.append(f"[Sheet: {name}]\n" + "\n".join(rows_out))
+    wb.close()
+    return "\n\n".join(sheets).strip()
 
 
 def _extract_docx_bytes(raw: bytes) -> str:
@@ -98,11 +134,14 @@ async def download_drive_file_text(
         raw = resp.content
         if mime_type in ("text/plain", "text/markdown", "text/csv", "application/json"):
             return raw.decode("utf-8", errors="replace")[:40000]
+        if mime_type == "application/pdf":
+            return _extract_pdf_bytes(raw)[:40000]
+        if "spreadsheetml" in mime_type:
+            return _extract_xlsx_bytes(raw)[:40000]
         if "wordprocessingml" in mime_type:
             return _extract_docx_bytes(raw)[:40000]
         if "presentationml" in mime_type:
             return _extract_pptx_bytes(raw)[:40000]
-        # Fallback UTF-8 printable text extraction for PDF/other binary formats
         decoded = raw.decode("utf-8", errors="ignore")
         return re.sub(r"[^\x20-\x7E\n\r\t]+", " ", decoded).strip()[:40000]
 
