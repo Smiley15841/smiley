@@ -73,6 +73,26 @@ ACTION_POLICIES: dict[str, ActionPolicy] = {
         risk_level="low", reversible=True, verification_required=False,
         target_service="github", consequences="Reads GitHub repository issues, PRs, and metadata.",
     ),
+    "check_github_commits": ActionPolicy(
+        name="check_github_commits", category="READ", environment="cloud", approval_scope="none",
+        risk_level="low", reversible=True, verification_required=False,
+        target_service="github", consequences="Reads recent GitHub commits.",
+    ),
+    "search_youtube_lessons": ActionPolicy(
+        name="search_youtube_lessons", category="READ", environment="cloud", approval_scope="none",
+        risk_level="low", reversible=True, verification_required=False,
+        target_service="youtube", consequences="Searches YouTube for educational videos.",
+    ),
+    "manage_learning_queue": ActionPolicy(
+        name="manage_learning_queue", category="PREPARE", environment="cloud", approval_scope="none",
+        risk_level="low", reversible=True, verification_required=True,
+        target_service="youtube", consequences="Adds or lists items in the internal learning queue.",
+    ),
+    "search_spotify": ActionPolicy(
+        name="search_spotify", category="READ", environment="cloud", approval_scope="none",
+        risk_level="low", reversible=True, verification_required=False,
+        target_service="spotify", consequences="Searches Spotify tracks and podcasts.",
+    ),
     "search_drive_notes": ActionPolicy(
         name="search_drive_notes", category="READ", environment="cloud", approval_scope="none",
         risk_level="low", reversible=True, verification_required=False,

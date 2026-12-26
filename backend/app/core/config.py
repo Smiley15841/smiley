@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     whatsapp_phone_number_id: str = ""
     whatsapp_verify_token: str = ""
 
+    # Smiley 2.0 Media Integrations (YouTube Data API v3 & Spotify Web API)
+    youtube_api_key: str = ""
+    spotify_client_id: str = ""
+    spotify_client_secret: str = ""
+    spotify_redirect_uri: str = "http://localhost:8000/api/v1/media/spotify/callback"
+
     @property
     def cors_origin_list(self) -> list[str]:
         # Browsers send Origin without a trailing slash, so "https://x.app/" would never match.

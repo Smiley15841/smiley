@@ -829,3 +829,51 @@ export const indexDriveFolderApi = (body: {
     method: "POST",
     body: JSON.stringify(body),
   });
+
+// --- Universal Integration Hub & Media ---
+
+export interface ApiHubConnector {
+  provider_id: string;
+  display_name: string;
+  domain: string;
+  auth_type: string;
+  supports_multi_account: boolean;
+  status: string;
+  status_message: string;
+  required_scopes: string[];
+  capabilities: Array<{ id: string; label: string; category: string; requires_approval: boolean }>;
+  accounts: Array<{ id: string; identity: string; label: string | null; status: string; last_synced_at: string | null; error: string | null }>;
+}
+
+export const fetchHubConnectorsApi = () =>
+  apiFetch<ApiHubConnector[]>("/api/v1/hub/connectors");
+
+export const testHubConnectorApi = (providerId: string) =>
+  apiFetch<{ provider_id: string; ok: boolean; detail: string }>(
+    `/api/v1/hub/connectors/${providerId}/test`,
+    { method: "POST" }
+  );
+
+export const searchYouTubeApi = (q: string) =>
+  apiFetch<Array<{ video_id: string; title: string; channel: string; url: string }>>(
+    `/api/v1/media/youtube/search?q=${encodeURIComponent(q)}`
+  );
+
+export const searchSpotifyApi = (q: string) =>
+  apiFetch<Array<{ id: string; name: string; artists: string; url: string | null }>>(
+    `/api/v1/media/spotify/search?q=${encodeURIComponent(q)}`
+  );
+
+export const fetchLearningQueueApi = () =>
+  apiFetch<Array<{ id: string; title: string; url: string; source: string; topic?: string }>>(
+    "/api/v1/media/learning-queue"
+  );
+
+export const addLearningQueueApi = (body: { title: string; url: string; source: string; topic?: string }) =>
+  apiFetch<{ id: string }>("/api/v1/media/learning-queue", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+
+export const removeLearningQueueApi = (id: string) =>
+  apiFetch<void>(`/api/v1/media/learning-queue/${id}`, { method: "DELETE" });

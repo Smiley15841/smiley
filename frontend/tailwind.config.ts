@@ -5,25 +5,25 @@ export default {
   theme: {
     extend: {
       colors: {
-        paper: "#F7F6F2",
-        surface: "#FFFFFF",
-        stone: "#EFEDE7",
-        ink: "#141514",
-        graphite: "#52524E",
-        ash: "#8A8A84",
-        rule: "#E2DFD7",
+        paper: "#070B14",
+        surface: "#0D1526",
+        stone: "#131E36",
+        ink: "#E2E8F0",
+        graphite: "#94A3B8",
+        ash: "#64748B",
+        rule: "#1E293B",
         forest: {
-          DEFAULT: "#1B4332",
-          soft: "#2D6A4F",
-          tint: "#ECF3EF",
+          DEFAULT: "#0891B2",
+          soft: "#22D3EE",
+          tint: "#0E293B",
         },
         ochre: {
-          DEFAULT: "#B45309",
-          tint: "#FEF3C7",
+          DEFAULT: "#E6C27A",
+          tint: "#261E12",
         },
         crimson: {
-          DEFAULT: "#991B1B",
-          tint: "#FEE2E2",
+          DEFAULT: "#F87171",
+          tint: "#2B1519",
         },
       },
       fontFamily: {

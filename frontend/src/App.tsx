@@ -5,6 +5,8 @@ import { ActivityPage } from "./pages/ActivityPage";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { AuthPage } from "./pages/AuthPage";
 import { CommunicationsPage } from "./pages/CommunicationsPage";
+import { IntegrationsPage } from "./pages/IntegrationsPage";
+import { MediaPage } from "./pages/MediaPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { SchedulePage } from "./pages/SchedulePage";
@@ -37,6 +39,8 @@ function ProtectedRoutes() {
         <Route path="/communications" element={<CommunicationsPage />} />
         <Route path="/approvals" element={<ApprovalsPage />} />
         <Route path="/tutor" element={<TutorPage />} />
+        <Route path="/media" element={<MediaPage />} />
+        <Route path="/integrations" element={<IntegrationsPage />} />
         <Route path="/activity" element={<ActivityPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

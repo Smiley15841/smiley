@@ -404,6 +404,52 @@ async def _tool_recall_project_context(sb: Client, _uid: str, args: dict[str, An
     )
 
 
+async def _tool_search_youtube_lessons(_sb: Client, _uid: str, args: dict[str, Any]) -> ToolExecutionResult:
+    from app.core.config import get_settings
+    from app.integrations.media import MediaIntegrationError, search_youtube_videos
+
+    q = str(args.get("query") or "").strip()
+    if not q:
+        return ToolExecutionResult("search_youtube_lessons", "READ", False, "query is required.")
+    try:
+        vids = await search_youtube_videos(
+            api_key=get_settings().youtube_api_key,
+            query=q,
+            max_results=int(args.get("limit") or 3),
+        )
+        return ToolExecutionResult("search_youtube_lessons", "READ", True, f"Found {len(vids)} YouTube lesson(s).", vids)
+    except MediaIntegrationError as exc:
+        return ToolExecutionResult("search_youtube_lessons", "READ", False, str(exc))
+
+
+async def _tool_manage_learning_queue(sb: Client, uid: str, args: dict[str, Any]) -> ToolExecutionResult:
+    title = str(args.get("title") or "").strip()
+    url = str(args.get("url") or "").strip()
+    topic = str(args.get("topic") or "").strip()
+    if title and url:
+        content = "[LEARNING_QUEUE] " + json.dumps({"title": title, "url": url, "source": "youtube", "topic": topic})
+        rows = sb.table("ai_memories").insert({"user_id": uid, "category": "knowledge", "content": content}).execute().data or []
+        return ToolExecutionResult("manage_learning_queue", "PREPARE", True, f"Added '{title}' to learning queue.", rows[0] if rows else None)
+    rows = sb.table("ai_memories").select("id,content").eq("category", "knowledge").limit(20).execute().data or []
+    items = [r["content"] for r in rows if str(r.get("content", "")).startswith("[LEARNING_QUEUE] ")]
+    return ToolExecutionResult("manage_learning_queue", "PREPARE", True, f"Learning queue has {len(items)} item(s).", items)
+
+
+async def _tool_search_spotify(_sb: Client, _uid: str, args: dict[str, Any]) -> ToolExecutionResult:
+    from app.core.config import get_settings
+    from app.integrations.media import MediaIntegrationError, search_spotify_catalog
+
+    q = str(args.get("query") or "").strip()
+    if not q:
+        return ToolExecutionResult("search_spotify", "READ", False, "query is required.")
+    s = get_settings()
+    try:
+        tracks = await search_spotify_catalog(client_id=s.spotify_client_id, client_secret=s.spotify_client_secret, query=q)
+        return ToolExecutionResult("search_spotify", "READ", True, f"Found {len(tracks)} Spotify item(s).", tracks)
+    except MediaIntegrationError as exc:
+        return ToolExecutionResult("search_spotify", "READ", False, str(exc))
+
+
 async def _tool_search_drive_notes(sb: Client, _uid: str, args: dict[str, Any]) -> ToolExecutionResult:
     from app.ai.tutor import search_drive_chunks
 
@@ -708,6 +754,51 @@ def build_default_tool_registry() -> ToolRegistry:
                 "properties": {"project_name": {"type": "string"}},
             },
             handler=_tool_recall_project_context,
+        )
+    )
+    reg.register(
+        RegisteredTool(
+            name="search_youtube_lessons",
+            category="READ",
+            description="Search YouTube for practical educational videos and tutorials.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "limit": {"type": "integer"},
+                },
+                "required": ["query"],
+            },
+            handler=_tool_search_youtube_lessons,
+        )
+    )
+    reg.register(
+        RegisteredTool(
+            name="manage_learning_queue",
+            category="PREPARE",
+            description="Add an educational resource to the user's learning queue or list queued items.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "url": {"type": "string"},
+                    "topic": {"type": "string"},
+                },
+            },
+            handler=_tool_manage_learning_queue,
+        )
+    )
+    reg.register(
+        RegisteredTool(
+            name="search_spotify",
+            category="READ",
+            description="Search Spotify tracks and focus playlists.",
+            parameters={
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+            },
+            handler=_tool_search_spotify,
         )
     )
     return reg

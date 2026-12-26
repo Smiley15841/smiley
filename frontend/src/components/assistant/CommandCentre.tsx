@@ -10,13 +10,13 @@ import {
   Play,
   Send,
   Square,
-  Terminal,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { useVoiceAssistant } from "../../hooks/useVoiceAssistant";
+import { SmileyOrb } from "./SmileyOrb";
 import {
   approveOperatorPlanApi,
   cancelOperatorTaskApi,
@@ -173,11 +173,22 @@ export function CommandCentre({ aiConfigured }: { aiConfigured: boolean }) {
       aria-label="Smiley Command Centre"
       className="rounded-lg border border-rule bg-surface p-5 sm:p-6 space-y-4 shadow-[0_1px_2px_rgba(20,21,20,0.03)]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3">
-        <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.1em] text-forest">
-          <Terminal className="h-3.5 w-3.5" />
-          <span>Command Centre (Text &amp; Voice)</span>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule pb-3">
+        <SmileyOrb
+          state={
+            isListening
+              ? "listening"
+              : running
+                ? "thinking"
+                : activeTaskQuery.data?.status === "EXECUTING" || activeTaskQuery.data?.status === "WAITING_FOR_LOCAL_AGENT"
+                  ? "executing"
+                  : activeTaskQuery.data?.status === "AWAITING_TASK_APPROVAL" || activeTaskQuery.data?.status === "AWAITING_ACTION_APPROVAL"
+                    ? "awaiting_approval"
+                    : isSpeaking
+                      ? "speaking"
+                      : "idle"
+          }
+        />
 
         <div className="flex flex-wrap items-center gap-2">
           <button

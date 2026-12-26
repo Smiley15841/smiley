@@ -10,6 +10,8 @@ import {
   LogOut,
   Mail,
   Menu,
+  Music,
+  Plug,
   Settings,
   ShieldCheck,
   X,
@@ -33,6 +35,8 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Communications", to: "/communications", icon: Mail },
   { label: "Approvals", to: "/approvals", icon: ShieldCheck, showPendingApprovals: true },
   { label: "Tutor & Drive", to: "/tutor", icon: GraduationCap },
+  { label: "Media & Queue", to: "/media", icon: Music },
+  { label: "Integrations", to: "/integrations", icon: Plug },
   { label: "Activity", to: "/activity", icon: History },
   { label: "Settings", to: "/settings", icon: Settings },
 ];
