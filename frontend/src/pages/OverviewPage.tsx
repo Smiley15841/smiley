@@ -163,7 +163,7 @@ export function OverviewPage() {
     projects: liveProjects,
     tasks: liveTasks,
     approvals: liveApprovals,
-    isLiveBackend,
+    isLiveBackend, connectionLabel,
     isLoading,
     toggleTaskDone,
     decideApproval,
@@ -267,7 +267,7 @@ export function OverviewPage() {
           <div className="flex flex-wrap items-center gap-2">
             <PreviewTag
               live={isLiveBackend && !showDemo}
-              label={showDemo ? "Demonstration mode" : "Backend offline"}
+              label={showDemo ? "Demonstration mode" : connectionLabel}
             />
             <button
               type="button"
@@ -717,7 +717,7 @@ export function OverviewPage() {
                   Schedule &amp; Commitments
                 </h2>
               </div>
-              <PreviewTag live={isLiveBackend && !showDemo} label={showDemo ? "Demo" : "Offline"} />
+              <PreviewTag live={isLiveBackend && !showDemo} label={showDemo ? "Demo" : connectionLabel} />
             </div>
 
             {schedule.length === 0 && commitments.length === 0 ? (
@@ -780,7 +780,7 @@ export function OverviewPage() {
                 <Mail className="h-4 w-4 text-forest" />
                 <h2 className="font-editorial text-lg font-normal text-ink">Communications</h2>
               </div>
-              <PreviewTag live={isLiveBackend && !showDemo} label={showDemo ? "Demo" : "Offline"} />
+              <PreviewTag live={isLiveBackend && !showDemo} label={showDemo ? "Demo" : connectionLabel} />
             </div>
 
             {communications.length === 0 ? (

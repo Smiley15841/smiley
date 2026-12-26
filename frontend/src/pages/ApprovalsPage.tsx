@@ -7,7 +7,7 @@ import { useWorkspace } from "../context/WorkspaceContext";
 import { editApprovalApi, executeApprovalApi } from "../lib/api";
 
 export function ApprovalsPage() {
-  const { approvals, decideApproval, isLiveBackend } = useWorkspace();
+  const { approvals, decideApproval, isLiveBackend, connectionLabel } = useWorkspace();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<"pending" | "decided" | "all">("pending");
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -53,7 +53,7 @@ export function ApprovalsPage() {
         meta="Autonomy Gate"
         title="Approvals"
         subtitle="Every external action requires your explicit, auditable permission for the exact payload."
-        actions={<PreviewTag live={isLiveBackend} label="Preview data (Backend offline)" />}
+        actions={<PreviewTag live={isLiveBackend} label={`Preview data (${connectionLabel})`} />}
       />
 
       {execError ? (

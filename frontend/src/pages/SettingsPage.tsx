@@ -12,7 +12,6 @@ import {
   fetchAIStatus,
   fetchAiMemories,
   fetchAiUsage,
-  fetchBackendHealth,
   fetchDesktopStatusApi,
   fetchGitHubRepoApi,
   fetchGoogleAuthUrl,
@@ -21,6 +20,7 @@ import {
   pairDesktopAgentApi,
   type ApiAiMemory,
 } from "../lib/api";
+import { useBackendHealth } from "../lib/backendStatus";
 
 export function SettingsPage() {
   const queryClient = useQueryClient();
@@ -28,11 +28,7 @@ export function SettingsPage() {
   const [googleNotice, setGoogleNotice] = useState<string | null>(null);
   const [googleError, setGoogleError] = useState<string | null>(null);
 
-  const healthQuery = useQuery({
-    queryKey: ["backend-health"],
-    queryFn: fetchBackendHealth,
-    retry: false,
-  });
+  const { query: healthQuery, state: connection } = useBackendHealth();
 
   const googleQuery = useQuery({
     queryKey: ["google-status"],
@@ -377,17 +373,13 @@ export function SettingsPage() {
                     : "bg-stone text-graphite",
               ].join(" ")}
             >
-              {healthQuery.isLoading
-                ? "Checking..."
-                : healthQuery.isSuccess
-                  ? "Connected"
-                  : "Offline"}
+              {{ online: "Connected", connecting: "Connecting", reconnecting: "Reconnecting", offline: "Offline" }[connection]}
             </span>
           </div>
           <p className="mt-2 text-xs text-graphite">
             {healthQuery.isSuccess
               ? `Service: ${healthQuery.data.service} (${healthQuery.data.environment})`
-              : "Start the FastAPI backend on port 8000 to verify live API connectivity."}
+              : "The API has not answered yet. A sleeping server can take about a minute to wake."}
           </p>
         </section>
 

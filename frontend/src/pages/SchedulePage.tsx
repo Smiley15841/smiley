@@ -24,7 +24,7 @@ import {
 } from "../lib/api";
 
 export function SchedulePage() {
-  const { isLiveBackend } = useWorkspace();
+  const { isLiveBackend, connectionLabel } = useWorkspace();
   const queryClient = useQueryClient();
   const [comTitle, setComTitle] = useState("");
   const [comDirection, setComDirection] = useState<"made_by_me" | "owed_to_me">("made_by_me");
@@ -133,7 +133,7 @@ export function SchedulePage() {
         subtitle="Google Calendar events, conflict detection, schedule optimisation, and commitments."
         actions={
           <div className="flex items-center gap-2">
-            <PreviewTag live={connected} label={isLiveBackend ? "Google disconnected" : "Backend offline"} />
+            <PreviewTag live={connected} label={isLiveBackend ? "Google disconnected" : connectionLabel} />
             {connected ? (
               <button
                 type="button"

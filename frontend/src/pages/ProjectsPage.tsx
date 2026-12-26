@@ -19,7 +19,7 @@ export function ProjectsPage() {
     addProject,
     updateProject,
     deleteProject,
-    isLiveBackend,
+    isLiveBackend, connectionLabel,
     isLoading,
   } = useWorkspace();
   const [filter, setFilter] = useState<"all" | ProjectStatus>("all");
@@ -158,7 +158,7 @@ export function ProjectsPage() {
         subtitle="Track objectives, milestone progress, blockers, and the next practical action."
         actions={
           <div className="flex items-center gap-2">
-            <PreviewTag live={isLiveBackend} label="Backend offline" />
+            <PreviewTag live={isLiveBackend} label={connectionLabel} />
             <button
               type="button"
               onClick={() => setShowForm((v) => !v)}
@@ -296,7 +296,7 @@ export function ProjectsPage() {
         <div className="rounded-lg border border-rule bg-surface p-8 text-center text-sm text-graphite">
           {isLiveBackend
             ? "No projects match this filter."
-            : "Backend is offline. Start FastAPI on port 8000 to view and manage your projects."}
+            : `Your projects are unavailable: ${connectionLabel}.`}
         </div>
       ) : (
         <div className="divide-y divide-rule rounded-lg border border-rule bg-surface">

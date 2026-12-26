@@ -23,7 +23,7 @@ import {
 } from "../lib/api";
 
 export function CommunicationsPage() {
-  const { isLiveBackend } = useWorkspace();
+  const { isLiveBackend, connectionLabel } = useWorkspace();
   const queryClient = useQueryClient();
   const [box, setBox] = useState<"all" | "inbox" | "unread" | "important" | "sent">("inbox");
   const [category, setCategory] = useState<"all" | "urgent" | "needs_reply" | "fyi">("all");
@@ -116,7 +116,7 @@ export function CommunicationsPage() {
           <div className="flex flex-wrap items-center gap-2">
             <PreviewTag
               live={connected}
-              label={isLiveBackend ? "Google disconnected" : "Backend offline"}
+              label={isLiveBackend ? "Google disconnected" : connectionLabel}
             />
             {connected ? (
               <>

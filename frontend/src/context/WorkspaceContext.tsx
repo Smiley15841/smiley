@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./AuthContext";
 import {
@@ -11,6 +11,9 @@ import {
   fetchApprovals,
   fetchProjects,
   fetchTasks,
+  ApiError,
+  isTransientError,
+  retryTransient,
   updateProjectApi,
   updateTaskApi,
   type ApiActivityLog,
@@ -18,6 +21,7 @@ import {
   type ApiProject,
   type ApiTask,
 } from "../lib/api";
+import { useBackendHealth } from "../lib/backendStatus";
 import type {
   ActivityEntry,
   ApprovalItem,
@@ -38,6 +42,8 @@ interface WorkspaceContextValue {
   activities: ActivityEntry[];
   pendingApprovalsCount: number;
   isLiveBackend: boolean;
+  /** Why live data is not showing, e.g. "Backend offline" or "Sign-in rejected". */
+  connectionLabel: string;
   isLoading: boolean;
   toggleTaskDone: (taskId: string) => Promise<void>;
   addTask: (input: {
@@ -75,6 +81,13 @@ interface WorkspaceContextValue {
     note?: string
   ) => Promise<void>;
 }
+
+// Retry cold starts, and keep polling a query that is still failing for a transient reason.
+const recovery = {
+  retry: retryTransient,
+  refetchInterval: (q: { state: { status: string; error: unknown } }) =>
+    q.state.status === "error" && isTransientError(q.state.error) ? 15_000 : (false as const),
+};
 
 function mapProject(p: ApiProject): ProjectItem {
   return {
@@ -168,28 +181,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     queryKey: ["projects"],
     queryFn: fetchProjects,
     enabled,
-    retry: false,
+    ...recovery,
   });
 
   const tasksQuery = useQuery({
     queryKey: ["tasks"],
     queryFn: fetchTasks,
     enabled,
-    retry: false,
+    ...recovery,
   });
 
   const approvalsQuery = useQuery({
     queryKey: ["approvals"],
     queryFn: fetchApprovals,
     enabled,
-    retry: false,
+    ...recovery,
   });
 
   const activityQuery = useQuery({
     queryKey: ["activity"],
     queryFn: () => fetchActivityLogs(50),
     enabled,
-    retry: false,
+    ...recovery,
   });
 
   const isLiveBackend =
@@ -198,6 +211,27 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const isLoading =
     enabled &&
     (projectsQuery.isLoading || tasksQuery.isLoading || approvalsQuery.isLoading);
+
+  const { state: connection } = useBackendHealth();
+
+  // When the API comes back, reload whatever failed while it was away.
+  useEffect(() => {
+    if (connection === "online") {
+      void queryClient.refetchQueries({ predicate: (q) => q.state.status === "error" });
+    }
+  }, [connection, queryClient]);
+
+  // A healthy /health with failing data is not "offline": say what actually failed.
+  const dataError = projectsQuery.error ?? tasksQuery.error ?? approvalsQuery.error;
+  let connectionLabel = "Connecting";
+  if (connection === "offline") connectionLabel = "Backend offline";
+  else if (connection === "reconnecting") connectionLabel = "Reconnecting";
+  else if (connection === "online" && dataError instanceof ApiError) {
+    connectionLabel =
+      dataError.status === 401 || dataError.status === 403
+        ? "Sign-in rejected by API"
+        : `API error ${dataError.status}`;
+  } else if (connection === "online" && dataError) connectionLabel = "Data request failed";
 
   const projects: ProjectItem[] = isLiveBackend ? projectsQuery.data.map(mapProject) : [];
   const projectMap = new Map(projects.map((p) => [p.id, p.name]));
@@ -276,7 +310,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const ensureLive = () => {
     if (!isLiveBackend) {
-      throw new Error("Backend is offline. Start FastAPI on port 8000 to save changes.");
+      throw new Error(`Cannot save changes: ${connectionLabel}.`);
     }
   };
 
@@ -360,6 +394,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           ? approvals.filter((a) => a.status === "pending").length
           : 0,
         isLiveBackend,
+        connectionLabel,
         isLoading,
         toggleTaskDone,
         addTask,

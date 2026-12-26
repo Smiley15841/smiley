@@ -14,7 +14,7 @@ import {
 } from "../lib/api";
 
 export function ActivityPage() {
-  const { activities, isLiveBackend } = useWorkspace();
+  const { activities, isLiveBackend, connectionLabel } = useWorkspace();
   const queryClient = useQueryClient();
   const [remTitle, setRemTitle] = useState("");
   const [remError, setRemError] = useState<string | null>(null);
@@ -86,7 +86,7 @@ export function ActivityPage() {
         subtitle="Notifications, overdue/follow-up scans, periodic reviews, and chronological audit trail."
         actions={
           <div className="flex items-center gap-2">
-            <PreviewTag live={isLiveBackend} label="Backend offline" />
+            <PreviewTag live={isLiveBackend} label={connectionLabel} />
             {isLiveBackend ? (
               <button
                 type="button"

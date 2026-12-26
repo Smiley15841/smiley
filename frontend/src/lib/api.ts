@@ -1,6 +1,26 @@
 import { supabase } from "./supabase";
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) || "http://localhost:8000";
+const configuredUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, "");
+// localhost is only a fallback for `npm run dev`; a production build must be configured.
+const API_BASE_URL = configuredUrl || (import.meta.env.DEV ? "http://localhost:8000" : "");
+
+const GET_TIMEOUT_MS = 90_000; // Render free tier can take about a minute to wake
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+/** True for failures worth retrying: network/CORS errors, timeouts, gateway errors. */
+export function isTransientError(error: unknown): boolean {
+  if (error instanceof ApiError) return [502, 503, 504].includes(error.status);
+  return error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError");
+}
+
+export const retryTransient = (failureCount: number, error: unknown) =>
+  failureCount < 4 && isTransientError(error);
 
 export interface AIStatusResponse {
   provider: string;
@@ -257,14 +277,27 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers,
-  });
+  if (!API_BASE_URL) {
+    throw new Error("VITE_API_BASE_URL was not set when this site was built.");
+  }
+
+  const url = `${API_BASE_URL}${path}`;
+  const isGet = !init?.method || init.method === "GET";
+  // Only reads get a default timeout; AI and sync POSTs may legitimately run long.
+  const signal = init?.signal ?? (isGet ? AbortSignal.timeout(GET_TIMEOUT_MS) : undefined);
+
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, headers, signal });
+  } catch (error) {
+    if (import.meta.env.DEV) console.warn(`[api] request failed: ${url}`, error);
+    throw error;
+  }
 
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || `API error ${response.status}`);
+    if (import.meta.env.DEV) console.warn(`[api] ${response.status} from ${url}`);
+    throw new ApiError(text || `API error ${response.status}`, response.status);
   }
 
   if (response.status === 204) {

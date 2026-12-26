@@ -17,7 +17,7 @@ import {
 } from "../lib/api";
 
 export function TutorPage() {
-  const { isLiveBackend } = useWorkspace();
+  const { isLiveBackend, connectionLabel } = useWorkspace();
   const queryClient = useQueryClient();
   const [driveSearch, setDriveSearch] = useState("");
   const [unitTitle, setUnitTitle] = useState("");
@@ -115,7 +115,7 @@ export function TutorPage() {
         meta="Google Drive & Learning"
         title="Personal AI Tutor"
         subtitle="Index Google Drive lecture notes, learn one topic at a time with citations, and take CAT quizzes."
-        actions={<PreviewTag live={Boolean(driveAccount)} label={isLiveBackend ? "Drive not authorised" : "Backend offline"} />}
+        actions={<PreviewTag live={Boolean(driveAccount)} label={isLiveBackend ? "Drive not authorised" : connectionLabel} />}
       />
 
       {notice ? (
