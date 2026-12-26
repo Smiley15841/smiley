@@ -2,7 +2,7 @@ import { supabase } from "./supabase";
 
 const configuredUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, "");
 // localhost is only a fallback for `npm run dev`; a production build must be configured.
-const API_BASE_URL = configuredUrl || (import.meta.env.DEV ? "http://localhost:8000" : "");
+export const API_BASE_URL = configuredUrl || (import.meta.env.DEV ? "http://localhost:8000" : "");
 
 const GET_TIMEOUT_MS = 90_000; // Render free tier can take about a minute to wake
 

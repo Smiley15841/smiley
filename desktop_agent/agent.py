@@ -159,7 +159,7 @@ def main() -> None:
                         "apps": sorted(WHITELISTED_APPS.keys()),
                     },
                 },
-                timeout=10.0,
+                timeout=90.0,  # a sleeping Render server takes about a minute to wake
             )
             if hb.status_code == 401:
                 jwt = get_user_jwt()

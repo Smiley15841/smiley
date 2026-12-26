@@ -201,7 +201,7 @@ def get_whatsapp_status(
         message=(
             "Official WhatsApp Business Cloud API configured."
             if configured
-            else "Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in backend/.env."
+            else "Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in the backend environment (Render)."
         ),
     )
 

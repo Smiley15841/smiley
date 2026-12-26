@@ -108,7 +108,7 @@ def google_auth_url(
     if not is_google_oauth_configured(settings):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured in backend/.env.",
+            detail="GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured in the backend environment (Render).",
         )
     svc_list = [s.strip() for s in services.split(",") if s.strip()] if services else None
     return GoogleAuthUrlOut(url=build_google_auth_url(current_user.id, settings, svc_list))

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Brain, Cpu, GitBranch, Link2, Lock, MessageCircle, Monitor, Plus, Server, ShieldCheck, Square, Trash2, Unlink } from "lucide-react";
 import { PageHeader } from "../components/ui/PageHeader";
 import {
+  API_BASE_URL,
   cancelAllDesktopCommandsApi,
   createAiMemoryApi,
   deleteAiMemoryApi,
@@ -136,7 +137,8 @@ export function SettingsPage() {
     retry: false,
   });
 
-  const [repoInput, setRepoInput] = useState("fastapi/fastapi");
+  const [repoInput, setRepoInput] = useState("");
+  const [repoError, setRepoError] = useState<string | null>(null);
   const [activeRepo, setActiveRepo] = useState<{ owner: string; repo: string } | null>(null);
   const githubQuery = useQuery({
     queryKey: ["github-repo", activeRepo?.owner, activeRepo?.repo],
@@ -246,7 +248,7 @@ export function SettingsPage() {
                 Copy these one-time credentials into desktop_agent/.env:
               </div>
               <pre className="font-mono text-[11px] text-ink overflow-x-auto">
-                {`SMILEY_AGENT_ID=${pairedCreds.agent_id}\nSMILEY_AGENT_TOKEN=${pairedCreds.agent_token}`}
+                {`SMILEY_API_URL=${API_BASE_URL}\nSMILEY_AGENT_ID=${pairedCreds.agent_id}\nSMILEY_AGENT_TOKEN=${pairedCreds.agent_token}`}
               </pre>
             </div>
           ) : null}
@@ -290,20 +292,31 @@ export function SettingsPage() {
               <input
                 value={repoInput}
                 onChange={(e) => setRepoInput(e.target.value)}
-                placeholder="owner/repo"
+                placeholder="owner/repo or GitHub link"
                 className="flex-1 rounded-md border border-rule bg-paper px-3 py-1.5 text-xs text-ink focus:border-forest focus:bg-surface focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => {
-                  const [owner, repo] = repoInput.split("/").map((s) => s.trim());
-                  if (owner && repo) setActiveRepo({ owner, repo });
+                  // Accepts "owner/repo" or a pasted GitHub link.
+                  const [owner, repo] = repoInput
+                    .trim()
+                    .replace(/^(https?:\/\/)?(www\.)?github\.com\//i, "")
+                    .replace(/(\.git)?\/*$/, "")
+                    .split("/");
+                  if (owner && repo) {
+                    setRepoError(null);
+                    setActiveRepo({ owner, repo });
+                  } else {
+                    setRepoError("Enter a repository as owner/repo, e.g. Smiley15841/smiley.");
+                  }
                 }}
                 className="rounded-md bg-forest px-3 py-1.5 text-xs font-medium text-white hover:bg-forest-soft"
               >
                 Inspect
               </button>
             </div>
+            {repoError ? <p className="text-xs text-crimson">{repoError}</p> : null}
             {githubQuery.isLoading ? (
               <p className="text-xs text-graphite">Fetching repository...</p>
             ) : githubQuery.isError ? (
@@ -522,170 +535,6 @@ export function SettingsPage() {
         </div>
       ) : null}
 
-      {/* Computer Control (Local Windows Desktop Agent) */}
-      {healthQuery.isSuccess ? (
-        <section className="rounded-lg border border-rule bg-surface p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3">
-            <div className="flex items-center gap-2">
-              <Monitor className="h-4 w-4 text-forest" />
-              <h2 className="font-editorial text-lg font-normal text-ink">
-                Computer Control (Windows Desktop Agent)
-              </h2>
-            </div>
-            <div className="flex items-center gap-2">
-              {desktopQuery.data?.agents.some((a) => a.online) ? (
-                <span className="rounded bg-forest-tint px-2 py-0.5 text-[11px] font-medium text-forest">
-                  Agent online
-                </span>
-              ) : (
-                <span className="rounded bg-stone px-2 py-0.5 text-[11px] font-medium text-graphite">
-                  Agent offline
-                </span>
-              )}
-              <button
-                type="button"
-                disabled={stopDesktopMutation.isPending}
-                onClick={() => stopDesktopMutation.mutate()}
-                className="inline-flex items-center gap-1 rounded border border-crimson/30 bg-crimson-tint px-2.5 py-1 text-[11px] font-medium text-crimson"
-              >
-                <Square className="h-3 w-3" /> Stop all
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <input
-              value={deviceName}
-              onChange={(e) => setDeviceName(e.target.value)}
-              placeholder="Device name (e.g., Windows-Laptop)"
-              className="rounded-md border border-rule bg-paper px-3 py-1.5 text-xs text-ink focus:border-forest focus:bg-surface focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={!deviceName.trim() || pairMutation.isPending}
-              onClick={() => pairMutation.mutate(deviceName.trim())}
-              className="rounded-md bg-forest px-3 py-1.5 text-xs font-medium text-white hover:bg-forest-soft disabled:opacity-50"
-            >
-              {pairMutation.isPending ? "Pairing..." : "Pair Desktop Agent"}
-            </button>
-          </div>
-
-          {pairedCreds ? (
-            <div className="rounded border border-forest/25 bg-forest-tint/50 p-3 text-xs space-y-1">
-              <div className="font-medium text-forest">
-                Copy these one-time credentials into desktop_agent/.env:
-              </div>
-              <pre className="font-mono text-[11px] text-ink overflow-x-auto">
-                {`SMILEY_AGENT_ID=${pairedCreds.agent_id}\nSMILEY_AGENT_TOKEN=${pairedCreds.agent_token}`}
-              </pre>
-            </div>
-          ) : null}
-
-          {desktopQuery.data?.agents.length ? (
-            <div className="space-y-2 text-xs">
-              {desktopQuery.data.agents.map((ag) => (
-                <div key={ag.id} className="rounded border border-rule bg-paper p-3 flex flex-wrap justify-between gap-2">
-                  <div>
-                    <strong className="text-ink">{ag.device_name}</strong>{" "}
-                    <span className="text-ash">({ag.status})</span>
-                    {ag.capabilities.apps?.length ? (
-                      <div className="text-[11px] text-graphite mt-0.5">
-                        Apps: {ag.capabilities.apps.join(", ")} • Browser: {ag.capabilities.browser || "playwright"}
-                      </div>
-                    ) : null}
-                  </div>
-                  {ag.current_operation ? (
-                    <span className="text-forest font-medium">{ag.current_operation}</span>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-graphite">
-              No desktop agent paired yet. See <code className="font-mono">desktop_agent/README.md</code>.
-            </p>
-          )}
-        </section>
-      ) : null}
-
-      {/* M5 Expanded Integrations: GitHub & WhatsApp Business */}
-      {healthQuery.isSuccess ? (
-        <div className="grid gap-4 md:grid-cols-2">
-          <section className="rounded-lg border border-rule bg-surface p-5 space-y-3">
-            <div className="flex items-center gap-2 text-sm font-medium text-ink">
-              <GitBranch className="h-4 w-4 text-forest" />
-              <span>GitHub Project Monitor</span>
-            </div>
-            <div className="flex gap-2">
-              <input
-                value={repoInput}
-                onChange={(e) => setRepoInput(e.target.value)}
-                placeholder="owner/repo"
-                className="flex-1 rounded-md border border-rule bg-paper px-3 py-1.5 text-xs text-ink focus:border-forest focus:bg-surface focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const [owner, repo] = repoInput.split("/").map((s) => s.trim());
-                  if (owner && repo) setActiveRepo({ owner, repo });
-                }}
-                className="rounded-md bg-forest px-3 py-1.5 text-xs font-medium text-white hover:bg-forest-soft"
-              >
-                Inspect
-              </button>
-            </div>
-            {githubQuery.isLoading ? (
-              <p className="text-xs text-graphite">Fetching repository...</p>
-            ) : githubQuery.isError ? (
-              <p className="text-xs text-crimson">
-                {githubQuery.error instanceof Error ? githubQuery.error.message : "Failed to fetch repo."}
-              </p>
-            ) : githubQuery.data ? (
-              <div className="text-xs space-y-1.5">
-                <div className="font-medium text-ink">
-                  {githubQuery.data.full_name} •{" "}
-                  <span className="tabular-nums text-graphite">
-                    {githubQuery.data.open_issues_count} open issues
-                  </span>
-                </div>
-                <ul className="space-y-1 text-[11px] text-graphite">
-                  {githubQuery.data.recent_issues.slice(0, 4).map((iss) => (
-                    <li key={iss.number} className="truncate">
-                      #{iss.number} {iss.title}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : (
-              <p className="text-xs text-graphite">Enter owner/repo to monitor open issues and PRs.</p>
-            )}
-          </section>
-
-          <section className="rounded-lg border border-rule bg-surface p-5 space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm font-medium text-ink">
-                <MessageCircle className="h-4 w-4 text-forest" />
-                <span>WhatsApp Business Platform</span>
-              </div>
-              <span
-                className={[
-                  "rounded px-2 py-0.5 text-[11px] font-medium",
-                  whatsappQuery.data?.configured
-                    ? "bg-forest-tint text-forest"
-                    : "bg-stone text-graphite",
-                ].join(" ")}
-              >
-                {whatsappQuery.data?.configured ? "Configured" : "Not configured"}
-              </span>
-            </div>
-            <p className="text-xs text-graphite leading-relaxed">
-              {whatsappQuery.data?.message ??
-                "Official Meta Cloud API integration; all outbound messages require approval."}
-            </p>
-          </section>
-        </div>
-      ) : null}
-
       <div className="grid gap-4 md:grid-cols-2">
         <section className="rounded-lg border border-rule bg-surface p-5 space-y-3 md:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -718,7 +567,7 @@ export function SettingsPage() {
               ? "Gmail (read/compose) and Google Calendar (read) are linked. Emails are only sent after your explicit approval."
               : googleQuery.data?.oauth_configured
                 ? "Connect your Google account to sync Gmail messages and Google Calendar events."
-                : "Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to backend/.env to enable Google OAuth."}
+                : "Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to the backend environment (Render) to enable Google OAuth."}
           </p>
 
           {googleError ? <div className="text-xs text-crimson">{googleError}</div> : null}
